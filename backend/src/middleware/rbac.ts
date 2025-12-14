@@ -34,9 +34,9 @@ export function requireRole(...allowedRoles: UserRole[]) {
 export const requireSuperAdmin = requireRole('super_admin');
 
 /**
- * Admin only
+ * Admin or Super Admin
  */
-export const requireAdmin = requireRole('admin');
+export const requireAdmin = requireRole('admin', 'super_admin');
 
 /**
  * Admin or Scheduler

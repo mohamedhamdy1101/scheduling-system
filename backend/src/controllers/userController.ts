@@ -4,6 +4,7 @@ import { queryOne, queryMany, query } from '../db/query';
 import { User } from '../types';
 import { RequestWithUser } from '../types';
 import { logAction } from '../services/auditLog';
+import { toCamelCase } from '../utils/transform';
 
 export async function listUsers(req: RequestWithUser, res: Response): Promise<void> {
   try {
@@ -18,16 +19,29 @@ export async function listUsers(req: RequestWithUser, res: Response): Promise<vo
       FROM users
     `;
     const params: any[] = [];
+    let paramIndex = 1;
+    const conditions: string[] = [];
     
+    // Filter by role if provided in query
+    if (req.query.role) {
+      conditions.push(`role = $${paramIndex++}`);
+      params.push(req.query.role);
+    }
+    
+    // Filter by institution if not super admin
     if (req.user.role !== 'super_admin') {
-      queryText += ' WHERE institution_id = $1';
+      conditions.push(`institution_id = $${paramIndex++}`);
       params.push(req.user.institutionId);
+    }
+    
+    if (conditions.length > 0) {
+      queryText += ' WHERE ' + conditions.join(' AND ');
     }
     
     queryText += ' ORDER BY created_at DESC';
     
     const users = await queryMany<User>(queryText, params);
-    res.json(users);
+    res.json(toCamelCase(users));
   } catch (error) {
     console.error('List users error:', error);
     res.status(500).json({ error: 'Failed to list users' });
@@ -56,7 +70,7 @@ export async function getUser(req: RequestWithUser, res: Response): Promise<void
       return;
     }
     
-    res.json(user);
+    res.json(toCamelCase(user));
   } catch (error) {
     console.error('Get user error:', error);
     res.status(500).json({ error: 'Failed to get user' });
@@ -128,7 +142,7 @@ export async function createUser(req: RequestWithUser, res: Response): Promise<v
     
     await logAction(req, 'USER_CREATE', 'user', user.id, { email, role });
     
-    res.status(201).json(user);
+    res.status(201).json(toCamelCase(user));
   } catch (error: any) {
     console.error('[CREATE USER] Error caught:', {
       code: error.code,
@@ -226,7 +240,7 @@ export async function updateUser(req: RequestWithUser, res: Response): Promise<v
     
     await logAction(req, 'USER_UPDATE', 'user', user.id, { email, role });
     
-    res.json(user);
+    res.json(toCamelCase(user));
   } catch (error: any) {
     if (error.code === '23505') {
       res.status(400).json({ error: 'User with this email already exists' });

@@ -2,11 +2,13 @@ import { Response } from 'express';
 import { queryOne, queryMany, query } from '../db/query';
 import { RequestWithUser } from '../types';
 import { logAction } from '../services/auditLog';
+import { toCamelCase } from '../utils/transform';
 
 interface Department {
   id: number;
   institution_id: number;
   name: string;
+  code?: string;
   created_at: Date;
   updated_at: Date;
 }
@@ -29,7 +31,7 @@ export async function listDepartments(req: RequestWithUser, res: Response): Prom
     queryText += ' ORDER BY name';
     
     const departments = await queryMany<Department>(queryText, params);
-    res.json(departments);
+    res.json(toCamelCase(departments));
   } catch (error) {
     console.error('List departments error:', error);
     res.status(500).json({ error: 'Failed to list departments' });
@@ -55,7 +57,7 @@ export async function getDepartment(req: RequestWithUser, res: Response): Promis
       return;
     }
     
-    res.json(department);
+    res.json(toCamelCase(department));
   } catch (error) {
     console.error('Get department error:', error);
     res.status(500).json({ error: 'Failed to get department' });
@@ -69,7 +71,7 @@ export async function createDepartment(req: RequestWithUser, res: Response): Pro
       return;
     }
     
-    const { name } = req.body;
+    const { name, code } = req.body;
     
     if (!name) {
       res.status(400).json({ error: 'Name is required' });
@@ -86,10 +88,10 @@ export async function createDepartment(req: RequestWithUser, res: Response): Pro
     }
     
     const department = await queryOne<Department>(
-      `INSERT INTO departments (institution_id, name)
-       VALUES ($1, $2)
+      `INSERT INTO departments (institution_id, name, code)
+       VALUES ($1, $2, $3)
        RETURNING *`,
-      [institutionId, name]
+      [institutionId, name, code || null]
     );
     
     if (!department) {
@@ -97,9 +99,9 @@ export async function createDepartment(req: RequestWithUser, res: Response): Pro
       return;
     }
     
-    await logAction(req, 'DEPARTMENT_CREATE', 'department', department.id, { name });
+    await logAction(req, 'DEPARTMENT_CREATE', 'department', department.id, { name, code });
     
-    res.status(201).json(department);
+    res.status(201).json(toCamelCase(department));
   } catch (error: any) {
     if (error.code === '23505') {
       res.status(400).json({ error: 'Department with this name already exists in this institution' });
@@ -113,23 +115,42 @@ export async function createDepartment(req: RequestWithUser, res: Response): Pro
 export async function updateDepartment(req: RequestWithUser, res: Response): Promise<void> {
   try {
     const { id } = req.params;
-    const { name } = req.body;
+    const { name, code } = req.body;
     
-    const params: any[] = [typeof name === 'string' ? name.trim() : name, id];
-    let whereClause = 'WHERE id = $2';
+    const params: any[] = [];
+    const updates: string[] = [];
+    
+    if (name !== undefined) {
+      params.push(typeof name === 'string' ? name.trim() : name);
+      updates.push(`name = $${params.length}`);
+    }
+    
+    if (code !== undefined) {
+      params.push(code || null);
+      updates.push(`code = $${params.length}`);
+    }
+    
+    if (updates.length === 0) {
+      res.status(400).json({ error: 'No fields to update' });
+      return;
+    }
+    
+    updates.push('updated_at = CURRENT_TIMESTAMP');
+    params.push(id);
+    
+    let whereClause = `WHERE id = $${params.length}`;
     
     if (req.user && req.user.role !== 'super_admin') {
-      whereClause += ' AND institution_id = $3';
       params.push(req.user.institutionId);
+      whereClause += ` AND institution_id = $${params.length}`;
     }
     
     const queryText = `
       UPDATE departments 
-      SET name = COALESCE($1, name), updated_at = CURRENT_TIMESTAMP
+      SET ${updates.join(', ')}
       ${whereClause}
+      RETURNING *
     `;
-    
-    queryText += ' RETURNING *';
     
     const department = await queryOne<Department>(queryText, params);
     
@@ -138,9 +159,9 @@ export async function updateDepartment(req: RequestWithUser, res: Response): Pro
       return;
     }
     
-    await logAction(req, 'DEPARTMENT_UPDATE', 'department', department.id, { name });
+    await logAction(req, 'DEPARTMENT_UPDATE', 'department', department.id, { name, code });
     
-    res.json(department);
+    res.json(toCamelCase(department));
   } catch (error: any) {
     if (error.code === '23505') {
       res.status(400).json({ error: 'Department with this name already exists' });
